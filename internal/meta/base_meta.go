@@ -950,9 +950,10 @@ func (meta *baseMeta) importItem_tf(ctx context.Context, item *ImportItem, impor
 
 	// Construct the empty cfg file for importing
 	cfgFile := filepath.Join(moduleDir, "tmp.aztfexport.tf")
-	tpl := fmt.Sprintf(`resource "%s" "%s" {}`, item.TFAddr.Type, item.TFAddr.Name)
+	cfg := hclwrite.NewEmptyFile()
+	cfg.Body().AppendNewBlock("resource", []string{item.TFAddr.Type, item.TFAddr.Name})
 	// #nosec G306
-	if err := os.WriteFile(cfgFile, []byte(tpl), 0644); err != nil {
+	if err := os.WriteFile(cfgFile, cfg.Bytes(), 0644); err != nil {
 		err := fmt.Errorf("generating resource template file for %s: %w", item.TFAddr, err)
 		meta.Logger().Error("Failed to generate resource template file", "error", err, "tf_addr", item.TFAddr)
 		item.ImportError = err
