@@ -760,6 +760,8 @@ func realMain(ctx context.Context, cfg config.Config, batch, mockMeta, plainUI, 
 		defer profile.Start(profile.CPUProfile, profile.ProfilePath("."), profile.NoShutdownHook).Stop()
 	case "mem":
 		defer profile.Start(profile.MemProfile, profile.ProfilePath("."), profile.NoShutdownHook).Stop()
+	default:
+		return fmt.Errorf("unknown profile type")
 	}
 
 	// Initialize the TFClient
