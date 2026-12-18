@@ -511,8 +511,7 @@ func (meta baseMeta) PushState(ctx context.Context) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("closing the temporary state file %s: %v", f.Name(), err)
 	}
-	// #nosec G306
-	if err := os.WriteFile(f.Name(), meta.baseState, 0644); err != nil {
+	if err := os.WriteFile(f.Name(), meta.baseState, 0600); err != nil {
 		return fmt.Errorf("writing to the temporary state file: %v", err)
 	}
 
@@ -583,16 +582,14 @@ func (meta baseMeta) WriteResourceMapping(ctx context.Context, l ImportList) err
 		return fmt.Errorf("JSON marshalling the resource mapping: %v", err)
 	}
 	oMapFile := filepath.Join(meta.outdir, ResourceMappingFileName)
-	// #nosec G306
-	if err := os.WriteFile(oMapFile, b, 0644); err != nil {
+	if err := os.WriteFile(oMapFile, b, 0600); err != nil {
 		return fmt.Errorf("writing the resource mapping to %s: %v", oMapFile, err)
 	}
 
 	if meta.generateImportFile {
 		b := meta.GetImportBlocks(ctx, l)
 		oImportFile := filepath.Join(meta.moduleDir, meta.outputFileNames.ImportBlockFileName)
-		// #nosec G306
-		if err := os.WriteFile(oImportFile, b, 0644); err != nil {
+		if err := os.WriteFile(oImportFile, b, 0600); err != nil {
 			return fmt.Errorf("writing the import block to %s: %v", oImportFile, err)
 		}
 	}
@@ -613,11 +610,10 @@ func (meta baseMeta) GetSkippedResources(_ context.Context, l ImportList) []stri
 func (meta baseMeta) WriteSkippedResources(ctx context.Context, l ImportList) error {
 	sl := meta.GetSkippedResources(ctx, l)
 	output := filepath.Join(meta.outdir, SkippedResourcesFileName)
-	// #nosec G306
 	if err := os.WriteFile(output, []byte(fmt.Sprintf(`Following resources are marked to be skipped:
 
 %s
-`, strings.Join(sl, "\n"))), 0644); err != nil {
+`, strings.Join(sl, "\n"))), 0600); err != nil {
 		return fmt.Errorf("writing the skipped resources to %s: %v", output, err)
 	}
 	return nil
@@ -791,11 +787,10 @@ func (meta *baseMeta) initImportDirs() error {
 		mdir := dir
 		for _, moduleName := range modulePaths {
 			fpath := filepath.Join(mdir, "main.tf")
-			// #nosec G306
 			if err := os.WriteFile(fpath, []byte(fmt.Sprintf(`module "%s" {
   source = "./%s"
 }
-`, moduleName, moduleName)), 0644); err != nil {
+`, moduleName, moduleName)), 0600); err != nil {
 				return fmt.Errorf("creating %s: %v", fpath, err)
 			}
 
@@ -891,8 +886,7 @@ func (meta *baseMeta) initProvider(ctx context.Context) error {
 	if module.ProviderConfigs[meta.providerName] == nil {
 		meta.Logger().Info("Output directory doesn't contain provider setting, create one then")
 		cfgFile := filepath.Join(meta.outdir, meta.outputFileNames.ProviderFileName)
-		// #nosec G306
-		if err := os.WriteFile(cfgFile, []byte(meta.buildProviderConfig()), 0644); err != nil {
+		if err := os.WriteFile(cfgFile, []byte(meta.buildProviderConfig()), 0600); err != nil {
 			return fmt.Errorf("error creating provider config: %w", err)
 		}
 	}
@@ -900,8 +894,7 @@ func (meta *baseMeta) initProvider(ctx context.Context) error {
 	if tfblock == nil {
 		meta.Logger().Info("Output directory doesn't contain terraform block, create one then")
 		cfgFile := filepath.Join(meta.outdir, meta.outputFileNames.TerraformFileName)
-		// #nosec G306
-		if err := os.WriteFile(cfgFile, []byte(meta.buildTerraformConfig(meta.backendType)), 0644); err != nil {
+		if err := os.WriteFile(cfgFile, []byte(meta.buildTerraformConfig(meta.backendType)), 0600); err != nil {
 			return fmt.Errorf("error creating terraform config: %w", err)
 		}
 	}
@@ -924,13 +917,11 @@ func (meta *baseMeta) initProvider(ctx context.Context) error {
 		i := i
 		wp.AddTask(func() (interface{}, error) {
 			providerFile := filepath.Join(meta.importBaseDirs[i], "provider.tf")
-			// #nosec G306
-			if err := os.WriteFile(providerFile, []byte(meta.buildProviderConfig()), 0644); err != nil {
+			if err := os.WriteFile(providerFile, []byte(meta.buildProviderConfig()), 0600); err != nil {
 				return nil, fmt.Errorf("error creating provider config: %w", err)
 			}
 			terraformFile := filepath.Join(meta.importBaseDirs[i], "terraform.tf")
-			// #nosec G306
-			if err := os.WriteFile(terraformFile, []byte(meta.buildTerraformConfig("")), 0644); err != nil {
+			if err := os.WriteFile(terraformFile, []byte(meta.buildTerraformConfig("")), 0600); err != nil {
 				return nil, fmt.Errorf("error creating terraform config: %w", err)
 			}
 			if meta.devProvider {
@@ -999,8 +990,7 @@ func (meta *baseMeta) importItem_tf(ctx context.Context, item *ImportItem, impor
 	cfgFile := filepath.Join(moduleDir, "tmp.aztfexport.tf")
 	cfg := hclwrite.NewEmptyFile()
 	cfg.Body().AppendNewBlock("resource", []string{item.TFAddr.Type, item.TFAddr.Name})
-	// #nosec G306
-	if err := os.WriteFile(cfgFile, cfg.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(cfgFile, cfg.Bytes(), 0600); err != nil {
 		err := fmt.Errorf("generating resource template file for %s: %w", item.TFAddr, err)
 		meta.Logger().Error("Failed to generate resource template file", "error", err, "tf_addr", item.TFAddr)
 		item.ImportError = err

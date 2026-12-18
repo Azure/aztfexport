@@ -85,8 +85,7 @@ func prepareConfigFile(ctx *cli.Context) error {
 	if err != nil {
 		return fmt.Errorf("marshalling the configuration file: %v", err)
 	}
-	// #nosec G306
-	if err := os.WriteFile(configFile, b, 0644); err != nil {
+	if err := os.WriteFile(configFile, b, 0600); err != nil {
 		return fmt.Errorf("writing the configuration file: %v", err)
 	}
 	return nil
