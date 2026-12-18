@@ -60,6 +60,13 @@ func (meta *MetaMap) ListResource(_ context.Context) (ImportList, error) {
 			Type: res.ResourceType,
 			Name: res.ResourceName,
 		}
+		if res.ResourceType != "" {
+			if err := tfAddr.Validate(); err != nil {
+				return nil, fmt.Errorf("invalid terraform resource address for %q: %w", id, err)
+			}
+		} else if res.ResourceName != "" && !tfaddr.ValidIdentifier(res.ResourceName) {
+			return nil, fmt.Errorf("invalid terraform resource name %q for %q: must be a valid HCL identifier", res.ResourceName, id)
+		}
 		item := ImportItem{
 			AzureResourceID: azureId,
 			TFResourceId:    res.ResourceId,

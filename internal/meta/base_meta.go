@@ -523,6 +523,9 @@ func (meta baseMeta) GetImportBlocks(_ context.Context, l ImportList) []byte {
 		if item.Skip() {
 			continue
 		}
+		if err := item.TFAddr.Validate(); err != nil {
+			continue
+		}
 
 		// The import block
 		blk := hclwrite.NewBlock("import", nil)
@@ -538,6 +541,9 @@ func (meta baseMeta) WriteResourceMapping(ctx context.Context, l ImportList) err
 	for _, item := range l {
 		if item.Skip() {
 			continue
+		}
+		if err := item.TFAddr.Validate(); err != nil {
+			return fmt.Errorf("invalid terraform resource address for %s: %w", item.AzureResourceID, err)
 		}
 
 		// The JSON mapping record

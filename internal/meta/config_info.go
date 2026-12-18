@@ -54,12 +54,15 @@ func (cfg ConfigInfo) DumpHCL(w io.Writer) (int, error) {
 	return w.Write(out)
 }
 
-func (cfg *ConfigInfo) applyRefDepsToHCL() {
-	var applyF func(*hclwrite.Body, map[string]Dependency, *Dependency)
-	applyF = func(body *hclwrite.Body, idDeps map[string]Dependency, rgDep *Dependency) {
+func (cfg *ConfigInfo) applyRefDepsToHCL() error {
+	var applyF func(*hclwrite.Body, map[string]Dependency, *Dependency) error
+	applyF = func(body *hclwrite.Body, idDeps map[string]Dependency, rgDep *Dependency) error {
 		// Apply the rg name reference
 		if rgDep != nil {
 			if _, ok := body.Attributes()["resource_group_name"]; ok {
+				if err := rgDep.TFAddr.Validate(); err != nil {
+					return fmt.Errorf("invalid resource group reference address: %w", err)
+				}
 				body.SetAttributeTraversal("resource_group_name", hcl.Traversal{
 					hcl.TraverseRoot{Name: rgDep.TFAddr.Type},
 					hcl.TraverseAttr{Name: rgDep.TFAddr.Name},
@@ -78,6 +81,9 @@ func (cfg *ConfigInfo) applyRefDepsToHCL() {
 					refDep, refDepExists := idDeps[string(tokens[i].Bytes)]
 					// Parsing process guaranteed QuotedLit is surrounded by Opening and Closing quote
 					if tokens[i].Type == hclsyntax.TokenQuotedLit && refDepExists {
+						if err := refDep.TFAddr.Validate(); err != nil {
+							return fmt.Errorf("invalid resource id reference address: %w", err)
+						}
 						newTokens[len(newTokens)-1] = &hclwrite.Token{
 							Type:         hclsyntax.TokenIdent,
 							Bytes:        fmt.Appendf(nil, "%s.id", refDep.TFAddr),
@@ -93,12 +99,15 @@ func (cfg *ConfigInfo) applyRefDepsToHCL() {
 					body.SetAttributeRaw(name, newTokens)
 				}
 				for _, nestedBlock := range body.Blocks() {
-					applyF(nestedBlock.Body(), idDeps, nil)
+					if err := applyF(nestedBlock.Body(), idDeps, nil); err != nil {
+						return err
+					}
 				}
 			}
 		}
+		return nil
 	}
-	applyF(cfg.HCL.Body().Blocks()[0].Body(), cfg.Dependencies.ByIdRef, cfg.Dependencies.ByRgNameRef)
+	return applyF(cfg.HCL.Body().Blocks()[0].Body(), cfg.Dependencies.ByIdRef, cfg.Dependencies.ByRgNameRef)
 }
 
 func (cfg *ConfigInfo) applyExplicitDepsToHCL() error {
@@ -137,6 +146,9 @@ func (cfg *ConfigInfo) applyExplicitDepsToHCL() error {
 
 	src := "depends_on = [\n"
 	if relationDep != nil {
+		if err := relationDep.TFAddr.Validate(); err != nil {
+			return fmt.Errorf("invalid relation dependency address: %w", err)
+		}
 		src += relationDep.TFAddr.String() + ",\n"
 	}
 	if len(ambiguousDeps) > 0 {
@@ -144,6 +156,9 @@ func (cfg *ConfigInfo) applyExplicitDepsToHCL() error {
 		for _, deps := range ambiguousDeps {
 			tfAddrs := make([]string, 0, len(deps))
 			for _, dep := range deps {
+				if err := dep.TFAddr.Validate(); err != nil {
+					return fmt.Errorf("invalid ambiguous dependency address: %w", err)
+				}
 				tfAddrs = append(tfAddrs, dep.TFAddr.String())
 			}
 			sort.Strings(tfAddrs)
@@ -298,7 +313,9 @@ func (cfgs ConfigInfos) PopulateReferenceDeps() error {
 
 func (configs ConfigInfos) ApplyDepsToHCL() error {
 	for i, cfg := range configs {
-		cfg.applyRefDepsToHCL()
+		if err := cfg.applyRefDepsToHCL(); err != nil {
+			return fmt.Errorf("applying reference dependencies to %s: %w", cfg.TFResourceId, err)
+		}
 		if err := cfg.applyExplicitDepsToHCL(); err != nil {
 			return fmt.Errorf("applying explicit dependencies to %s: %w", cfg.TFResourceId, err)
 		}
