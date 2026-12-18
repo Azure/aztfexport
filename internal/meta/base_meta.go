@@ -88,6 +88,16 @@ type BaseMeta interface {
 
 var _ BaseMeta = &baseMeta{}
 
+// sensitiveProviderConfigAttrs maps sensitive provider configuration attribute names
+// to their corresponding ARM_* environment variable names supported by both azurerm and azapi providers.
+var sensitiveProviderConfigAttrs = map[string]string{
+	"client_secret":               "ARM_CLIENT_SECRET",
+	"client_certificate":          "ARM_CLIENT_CERTIFICATE",
+	"client_certificate_password": "ARM_CLIENT_CERTIFICATE_PASSWORD",
+	"oidc_request_token":          "ARM_OIDC_REQUEST_TOKEN",
+	"oidc_token":                  "ARM_OIDC_TOKEN",
+}
+
 type baseMeta struct {
 	logger            *slog.Logger
 	subscriptionId    string
@@ -103,6 +113,7 @@ type baseMeta struct {
 	backendType       string
 	backendConfig     []string
 	providerConfig    map[string]cty.Value
+	authEnv           map[string]string
 
 	// tfadd options
 	configMode    config.ConfigMode
@@ -214,9 +225,9 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	}
 
 	// Update provider config if not explicitly defined
-	providerConfig := cfg.ProviderConfig
-	if providerConfig == nil {
-		providerConfig = map[string]cty.Value{}
+	providerConfig := make(map[string]cty.Value, len(cfg.ProviderConfig))
+	for k, v := range cfg.ProviderConfig {
+		providerConfig[k] = v
 	}
 
 	setIfNoExist := func(k string, v cty.Value) {
@@ -271,6 +282,17 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	setIfNoExist("use_cli", cty.BoolVal(cfg.AuthConfig.UseAzureCLI))
 	setIfNoExist("use_oidc", cty.BoolVal(cfg.AuthConfig.UseOIDC))
 
+	// Extract sensitive provider attributes for propagation to child terraform processes via environment variables,
+	// so they are never persisted in plaintext to provider.tf files.
+	authEnv := map[string]string{}
+	for attr, envVar := range sensitiveProviderConfigAttrs {
+		if v, ok := providerConfig[attr]; ok && v.Type() == cty.String && !v.IsNull() && v.IsKnown() {
+			if s := v.AsString(); s != "" {
+				authEnv[envVar] = s
+			}
+		}
+	}
+
 	// Update provider config for provider registration
 	switch cfg.ProviderName {
 	case "azurerm":
@@ -318,6 +340,7 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 		backendType:        cfg.BackendType,
 		backendConfig:      cfg.BackendConfig,
 		providerConfig:     providerConfig,
+		authEnv:            authEnv,
 		providerName:       cfg.ProviderName,
 		configMode:         configMode,
 		maskSensitive:      cfg.MaskSensitive,
@@ -682,6 +705,9 @@ func (meta *baseMeta) buildProviderConfig() string {
 		body.AppendNewBlock("features", nil)
 	}
 	for k, v := range meta.providerConfig {
+		if _, sensitive := sensitiveProviderConfigAttrs[k]; sensitive {
+			continue
+		}
 		body.SetAttributeValue(k, v)
 	}
 	return string(f.Bytes())
@@ -719,13 +745,6 @@ func (meta *baseMeta) init_notf(ctx context.Context) error {
 }
 
 func (meta *baseMeta) init_tf(ctx context.Context) error {
-	// Consider setting below environment variables via `tf.SetEnv()` once issue https://github.com/hashicorp/terraform-exec/issues/337 is resolved.
-
-	// AzureRM provider will honor env.var "AZURE_HTTP_USER_AGENT" when constructing for HTTP "User-Agent" header.
-	// The setting for notf version is done during the tfclient initialization in main function.
-	// #nosec G104
-	os.Setenv("AZURE_HTTP_USER_AGENT", meta.azureSDKClientOpt.Telemetry.ApplicationID)
-
 	// Create the import directories per parallelism
 	if err := meta.initImportDirs(); err != nil {
 		return err
@@ -807,6 +826,26 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 		tf, err := tfexec.NewTerraform(dir, execPath)
 		if err != nil {
 			return nil, fmt.Errorf("error running NewTerraform: %w", err)
+		}
+		// Pass environment variables per-Terraform instance via tf.SetEnv rather than
+		// mutating the process-global environment with os.Setenv, keeping concurrent
+		// multi-user sessions isolated.
+		environ := os.Environ()
+		env := make(map[string]string, len(environ)+len(meta.authEnv)+1)
+		for _, kv := range environ {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				env[k] = v
+			}
+		}
+		env = tfexec.CleanEnv(env)
+		// AzureRM provider will honor env.var "AZURE_HTTP_USER_AGENT" when constructing for HTTP "User-Agent" header.
+		// The setting for notf version is done during the tfclient initialization in main function.
+		env["AZURE_HTTP_USER_AGENT"] = meta.azureSDKClientOpt.Telemetry.ApplicationID
+		for k, v := range meta.authEnv {
+			env[k] = v
+		}
+		if err := tf.SetEnv(env); err != nil {
+			return nil, fmt.Errorf("error setting terraform environment: %w", err)
 		}
 		if v, ok := os.LookupEnv("TF_LOG_PATH"); ok {
 			// #nosec G104
