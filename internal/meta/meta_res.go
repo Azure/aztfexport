@@ -42,6 +42,13 @@ func NewMetaResource(cfg config.Config) (*MetaResource, error) {
 		ids = append(ids, id)
 	}
 
+	if cfg.TFResourceName != "" && !tfaddr.ValidIdentifier(cfg.TFResourceName) {
+		return nil, fmt.Errorf("invalid terraform resource name %q: must be a valid HCL identifier", cfg.TFResourceName)
+	}
+	if cfg.TFResourceType != "" && !tfaddr.ValidIdentifier(cfg.TFResourceType) {
+		return nil, fmt.Errorf("invalid terraform resource type %q: must be a valid HCL identifier", cfg.TFResourceType)
+	}
+
 	meta := &MetaResource{
 		baseMeta:               *baseMeta,
 		AzureIds:               ids,
