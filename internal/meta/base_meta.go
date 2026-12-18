@@ -91,11 +91,11 @@ var _ BaseMeta = &baseMeta{}
 // sensitiveProviderConfigAttrs maps sensitive provider configuration attribute names
 // to their corresponding ARM_* environment variable names supported by both azurerm and azapi providers.
 var sensitiveProviderConfigAttrs = map[string]string{
-	"client_secret":               "ARM_CLIENT_SECRET",
-	"client_certificate":          "ARM_CLIENT_CERTIFICATE",
-	"client_certificate_password": "ARM_CLIENT_CERTIFICATE_PASSWORD",
-	"oidc_request_token":          "ARM_OIDC_REQUEST_TOKEN",
-	"oidc_token":                  "ARM_OIDC_TOKEN",
+	"client_secret":               "ARM_CLIENT_SECRET",               // #nosec G101
+	"client_certificate":          "ARM_CLIENT_CERTIFICATE",          // #nosec G101
+	"client_certificate_password": "ARM_CLIENT_CERTIFICATE_PASSWORD", // #nosec G101
+	"oidc_request_token":          "ARM_OIDC_REQUEST_TOKEN",          // #nosec G101
+	"oidc_token":                  "ARM_OIDC_TOKEN",                  // #nosec G101
 }
 
 type baseMeta struct {
