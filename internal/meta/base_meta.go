@@ -256,14 +256,16 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	if v := cfg.AuthConfig.ClientCertificatePassword; v != "" {
 		setIfNoExist("client_certificate_password", cty.StringVal(v))
 	}
-	if v := cfg.AuthConfig.OIDCTokenRequestToken; v != "" {
-		setIfNoExist("oidc_request_token", cty.StringVal(v))
-	}
-	if v := cfg.AuthConfig.OIDCTokenRequestURL; v != "" {
-		setIfNoExist("oidc_request_url", cty.StringVal(v))
-	}
-	if v := cfg.AuthConfig.OIDCAssertionToken; v != "" {
-		setIfNoExist("oidc_token", cty.StringVal(v))
+	if cfg.AuthConfig.UseOIDC {
+		if v := cfg.AuthConfig.OIDCTokenRequestToken; v != "" {
+			setIfNoExist("oidc_request_token", cty.StringVal(v))
+		}
+		if v := cfg.AuthConfig.OIDCTokenRequestURL; v != "" {
+			setIfNoExist("oidc_request_url", cty.StringVal(v))
+		}
+		if v := cfg.AuthConfig.OIDCAssertionToken; v != "" {
+			setIfNoExist("oidc_token", cty.StringVal(v))
+		}
 	}
 	setIfNoExist("use_msi", cty.BoolVal(cfg.AuthConfig.UseManagedIdentity))
 	setIfNoExist("use_cli", cty.BoolVal(cfg.AuthConfig.UseAzureCLI))
