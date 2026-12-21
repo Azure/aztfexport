@@ -287,9 +287,7 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	authEnv := map[string]string{}
 	for attr, envVar := range sensitiveProviderConfigAttrs {
 		if v, ok := providerConfig[attr]; ok && v.Type() == cty.String && !v.IsNull() && v.IsKnown() {
-			if s := v.AsString(); s != "" {
-				authEnv[envVar] = s
-			}
+			authEnv[envVar] = v.AsString()
 		}
 	}
 
