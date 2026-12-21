@@ -88,6 +88,17 @@ type BaseMeta interface {
 
 var _ BaseMeta = &baseMeta{}
 
+// sensitiveProviderConfigAttrs maps sensitive provider configuration attribute names
+// to their corresponding ARM_* environment variable names supported by both azurerm and azapi providers.
+var sensitiveProviderConfigAttrs = map[string]string{
+	"client_secret":               "ARM_CLIENT_SECRET",               // #nosec G101
+	"client_certificate":          "ARM_CLIENT_CERTIFICATE",          // #nosec G101
+	"client_certificate_password": "ARM_CLIENT_CERTIFICATE_PASSWORD", // #nosec G101
+	"oidc_request_token":          "ARM_OIDC_REQUEST_TOKEN",          // #nosec G101
+	"oidc_request_url":            "ARM_OIDC_REQUEST_URL",            // #nosec G101
+	"oidc_token":                  "ARM_OIDC_TOKEN",                  // #nosec G101
+}
+
 type baseMeta struct {
 	logger            *slog.Logger
 	subscriptionId    string
@@ -103,6 +114,7 @@ type baseMeta struct {
 	backendType       string
 	backendConfig     []string
 	providerConfig    map[string]cty.Value
+	authEnv           map[string]string
 
 	// tfadd options
 	configMode    config.ConfigMode
@@ -214,9 +226,9 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	}
 
 	// Update provider config if not explicitly defined
-	providerConfig := cfg.ProviderConfig
-	if providerConfig == nil {
-		providerConfig = map[string]cty.Value{}
+	providerConfig := make(map[string]cty.Value, len(cfg.ProviderConfig))
+	for k, v := range cfg.ProviderConfig {
+		providerConfig[k] = v
 	}
 
 	setIfNoExist := func(k string, v cty.Value) {
@@ -269,6 +281,15 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	setIfNoExist("use_cli", cty.BoolVal(cfg.AuthConfig.UseAzureCLI))
 	setIfNoExist("use_oidc", cty.BoolVal(cfg.AuthConfig.UseOIDC))
 
+	// Extract sensitive provider attributes for propagation to child terraform processes via environment variables,
+	// so they are never persisted in plaintext to provider.tf files.
+	authEnv := map[string]string{}
+	for attr, envVar := range sensitiveProviderConfigAttrs {
+		if v, ok := providerConfig[attr]; ok && v.Type() == cty.String && !v.IsNull() && v.IsKnown() {
+			authEnv[envVar] = v.AsString()
+		}
+	}
+
 	// Update provider config for provider registration
 	switch cfg.ProviderName {
 	case "azurerm":
@@ -316,6 +337,7 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 		backendType:        cfg.BackendType,
 		backendConfig:      cfg.BackendConfig,
 		providerConfig:     providerConfig,
+		authEnv:            authEnv,
 		providerName:       cfg.ProviderName,
 		configMode:         configMode,
 		maskSensitive:      cfg.MaskSensitive,
@@ -486,8 +508,7 @@ func (meta baseMeta) PushState(ctx context.Context) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("closing the temporary state file %s: %v", f.Name(), err)
 	}
-	// #nosec G306
-	if err := os.WriteFile(f.Name(), meta.baseState, 0644); err != nil {
+	if err := os.WriteFile(f.Name(), meta.baseState, 0600); err != nil {
 		return fmt.Errorf("writing to the temporary state file: %v", err)
 	}
 
@@ -558,16 +579,14 @@ func (meta baseMeta) WriteResourceMapping(ctx context.Context, l ImportList) err
 		return fmt.Errorf("JSON marshalling the resource mapping: %v", err)
 	}
 	oMapFile := filepath.Join(meta.outdir, ResourceMappingFileName)
-	// #nosec G306
-	if err := os.WriteFile(oMapFile, b, 0644); err != nil {
+	if err := os.WriteFile(oMapFile, b, 0600); err != nil {
 		return fmt.Errorf("writing the resource mapping to %s: %v", oMapFile, err)
 	}
 
 	if meta.generateImportFile {
 		b := meta.GetImportBlocks(ctx, l)
 		oImportFile := filepath.Join(meta.moduleDir, meta.outputFileNames.ImportBlockFileName)
-		// #nosec G306
-		if err := os.WriteFile(oImportFile, b, 0644); err != nil {
+		if err := os.WriteFile(oImportFile, b, 0600); err != nil {
 			return fmt.Errorf("writing the import block to %s: %v", oImportFile, err)
 		}
 	}
@@ -588,11 +607,10 @@ func (meta baseMeta) GetSkippedResources(_ context.Context, l ImportList) []stri
 func (meta baseMeta) WriteSkippedResources(ctx context.Context, l ImportList) error {
 	sl := meta.GetSkippedResources(ctx, l)
 	output := filepath.Join(meta.outdir, SkippedResourcesFileName)
-	// #nosec G306
 	if err := os.WriteFile(output, []byte(fmt.Sprintf(`Following resources are marked to be skipped:
 
 %s
-`, strings.Join(sl, "\n"))), 0644); err != nil {
+`, strings.Join(sl, "\n"))), 0600); err != nil {
 		return fmt.Errorf("writing the skipped resources to %s: %v", output, err)
 	}
 	return nil
@@ -680,6 +698,9 @@ func (meta *baseMeta) buildProviderConfig() string {
 		body.AppendNewBlock("features", nil)
 	}
 	for k, v := range meta.providerConfig {
+		if _, sensitive := sensitiveProviderConfigAttrs[k]; sensitive {
+			continue
+		}
 		body.SetAttributeValue(k, v)
 	}
 	return string(f.Bytes())
@@ -717,13 +738,6 @@ func (meta *baseMeta) init_notf(ctx context.Context) error {
 }
 
 func (meta *baseMeta) init_tf(ctx context.Context) error {
-	// Consider setting below environment variables via `tf.SetEnv()` once issue https://github.com/hashicorp/terraform-exec/issues/337 is resolved.
-
-	// AzureRM provider will honor env.var "AZURE_HTTP_USER_AGENT" when constructing for HTTP "User-Agent" header.
-	// The setting for notf version is done during the tfclient initialization in main function.
-	// #nosec G104
-	os.Setenv("AZURE_HTTP_USER_AGENT", meta.azureSDKClientOpt.Telemetry.ApplicationID)
-
 	// Create the import directories per parallelism
 	if err := meta.initImportDirs(); err != nil {
 		return err
@@ -770,11 +784,10 @@ func (meta *baseMeta) initImportDirs() error {
 		mdir := dir
 		for _, moduleName := range modulePaths {
 			fpath := filepath.Join(mdir, "main.tf")
-			// #nosec G306
 			if err := os.WriteFile(fpath, []byte(fmt.Sprintf(`module "%s" {
   source = "./%s"
 }
-`, moduleName, moduleName)), 0644); err != nil {
+`, moduleName, moduleName)), 0600); err != nil {
 				return fmt.Errorf("creating %s: %v", fpath, err)
 			}
 
@@ -801,10 +814,30 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 	}
 	meta.Logger().Info("Found terraform binary", "path", execPath)
 
-	newTF := func(dir string) (*tfexec.Terraform, error) {
+	newTF := func(dir string, authEnv map[string]string) (*tfexec.Terraform, error) {
 		tf, err := tfexec.NewTerraform(dir, execPath)
 		if err != nil {
 			return nil, fmt.Errorf("error running NewTerraform: %w", err)
+		}
+		// Pass environment variables per-Terraform instance via tf.SetEnv rather than
+		// mutating the process-global environment with os.Setenv, keeping concurrent
+		// multi-user sessions isolated.
+		environ := os.Environ()
+		env := make(map[string]string, len(environ)+len(authEnv)+1)
+		for _, kv := range environ {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				env[k] = v
+			}
+		}
+		env = tfexec.CleanEnv(env)
+		// AzureRM provider will honor env.var "AZURE_HTTP_USER_AGENT" when constructing for HTTP "User-Agent" header.
+		// The setting for notf version is done during the tfclient initialization in main function.
+		env["AZURE_HTTP_USER_AGENT"] = meta.azureSDKClientOpt.Telemetry.ApplicationID
+		for k, v := range authEnv {
+			env[k] = v
+		}
+		if err := tf.SetEnv(env); err != nil {
+			return nil, fmt.Errorf("error setting terraform environment: %w", err)
 		}
 		if v, ok := os.LookupEnv("TF_LOG_PATH"); ok {
 			// #nosec G104
@@ -817,14 +850,17 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 		return tf, nil
 	}
 
-	tf, err := newTF(meta.outdir)
+	// The authEnv is meant for resource operations, which is not used for the output directory, which only includes state operation.
+	// This special handling is mainly to preserve the ambient backend credentials, though as for now (12/21/2026) azurerm/azapi and terraform
+	// core azure backend shares the same env vars for authentication.
+	tf, err := newTF(meta.outdir, nil)
 	if err != nil {
 		return fmt.Errorf("failed to init terraform: %w", err)
 	}
 	meta.tf = tf
 
 	for _, importDir := range meta.importBaseDirs {
-		tf, err := newTF(importDir)
+		tf, err := newTF(importDir, meta.authEnv)
 		if err != nil {
 			return fmt.Errorf("failed to init terraform: %w", err)
 		}
@@ -850,8 +886,7 @@ func (meta *baseMeta) initProvider(ctx context.Context) error {
 	if module.ProviderConfigs[meta.providerName] == nil {
 		meta.Logger().Info("Output directory doesn't contain provider setting, create one then")
 		cfgFile := filepath.Join(meta.outdir, meta.outputFileNames.ProviderFileName)
-		// #nosec G306
-		if err := os.WriteFile(cfgFile, []byte(meta.buildProviderConfig()), 0644); err != nil {
+		if err := os.WriteFile(cfgFile, []byte(meta.buildProviderConfig()), 0600); err != nil {
 			return fmt.Errorf("error creating provider config: %w", err)
 		}
 	}
@@ -859,8 +894,7 @@ func (meta *baseMeta) initProvider(ctx context.Context) error {
 	if tfblock == nil {
 		meta.Logger().Info("Output directory doesn't contain terraform block, create one then")
 		cfgFile := filepath.Join(meta.outdir, meta.outputFileNames.TerraformFileName)
-		// #nosec G306
-		if err := os.WriteFile(cfgFile, []byte(meta.buildTerraformConfig(meta.backendType)), 0644); err != nil {
+		if err := os.WriteFile(cfgFile, []byte(meta.buildTerraformConfig(meta.backendType)), 0600); err != nil {
 			return fmt.Errorf("error creating terraform config: %w", err)
 		}
 	}
@@ -883,13 +917,11 @@ func (meta *baseMeta) initProvider(ctx context.Context) error {
 		i := i
 		wp.AddTask(func() (interface{}, error) {
 			providerFile := filepath.Join(meta.importBaseDirs[i], "provider.tf")
-			// #nosec G306
-			if err := os.WriteFile(providerFile, []byte(meta.buildProviderConfig()), 0644); err != nil {
+			if err := os.WriteFile(providerFile, []byte(meta.buildProviderConfig()), 0600); err != nil {
 				return nil, fmt.Errorf("error creating provider config: %w", err)
 			}
 			terraformFile := filepath.Join(meta.importBaseDirs[i], "terraform.tf")
-			// #nosec G306
-			if err := os.WriteFile(terraformFile, []byte(meta.buildTerraformConfig("")), 0644); err != nil {
+			if err := os.WriteFile(terraformFile, []byte(meta.buildTerraformConfig("")), 0600); err != nil {
 				return nil, fmt.Errorf("error creating terraform config: %w", err)
 			}
 			if meta.devProvider {
@@ -958,8 +990,7 @@ func (meta *baseMeta) importItem_tf(ctx context.Context, item *ImportItem, impor
 	cfgFile := filepath.Join(moduleDir, "tmp.aztfexport.tf")
 	cfg := hclwrite.NewEmptyFile()
 	cfg.Body().AppendNewBlock("resource", []string{item.TFAddr.Type, item.TFAddr.Name})
-	// #nosec G306
-	if err := os.WriteFile(cfgFile, cfg.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(cfgFile, cfg.Bytes(), 0600); err != nil {
 		err := fmt.Errorf("generating resource template file for %s: %w", item.TFAddr, err)
 		meta.Logger().Error("Failed to generate resource template file", "error", err, "tf_addr", item.TFAddr)
 		item.ImportError = err
