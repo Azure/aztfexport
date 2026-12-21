@@ -95,6 +95,7 @@ var sensitiveProviderConfigAttrs = map[string]string{
 	"client_certificate":          "ARM_CLIENT_CERTIFICATE",          // #nosec G101
 	"client_certificate_password": "ARM_CLIENT_CERTIFICATE_PASSWORD", // #nosec G101
 	"oidc_request_token":          "ARM_OIDC_REQUEST_TOKEN",          // #nosec G101
+	"oidc_request_url":            "ARM_OIDC_REQUEST_URL",            // #nosec G101
 	"oidc_token":                  "ARM_OIDC_TOKEN",                  // #nosec G101
 }
 
@@ -267,16 +268,14 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	if v := cfg.AuthConfig.ClientCertificatePassword; v != "" {
 		setIfNoExist("client_certificate_password", cty.StringVal(v))
 	}
-	if cfg.AuthConfig.UseOIDC {
-		if v := cfg.AuthConfig.OIDCTokenRequestToken; v != "" {
-			setIfNoExist("oidc_request_token", cty.StringVal(v))
-		}
-		if v := cfg.AuthConfig.OIDCTokenRequestURL; v != "" {
-			setIfNoExist("oidc_request_url", cty.StringVal(v))
-		}
-		if v := cfg.AuthConfig.OIDCAssertionToken; v != "" {
-			setIfNoExist("oidc_token", cty.StringVal(v))
-		}
+	if v := cfg.AuthConfig.OIDCTokenRequestToken; v != "" {
+		setIfNoExist("oidc_request_token", cty.StringVal(v))
+	}
+	if v := cfg.AuthConfig.OIDCTokenRequestURL; v != "" {
+		setIfNoExist("oidc_request_url", cty.StringVal(v))
+	}
+	if v := cfg.AuthConfig.OIDCAssertionToken; v != "" {
+		setIfNoExist("oidc_token", cty.StringVal(v))
 	}
 	setIfNoExist("use_msi", cty.BoolVal(cfg.AuthConfig.UseManagedIdentity))
 	setIfNoExist("use_cli", cty.BoolVal(cfg.AuthConfig.UseAzureCLI))
