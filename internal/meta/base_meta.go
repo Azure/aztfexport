@@ -817,7 +817,7 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 	}
 	meta.Logger().Info("Found terraform binary", "path", execPath)
 
-	newTF := func(dir string) (*tfexec.Terraform, error) {
+	newTF := func(dir string, authEnv map[string]string) (*tfexec.Terraform, error) {
 		tf, err := tfexec.NewTerraform(dir, execPath)
 		if err != nil {
 			return nil, fmt.Errorf("error running NewTerraform: %w", err)
@@ -826,7 +826,7 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 		// mutating the process-global environment with os.Setenv, keeping concurrent
 		// multi-user sessions isolated.
 		environ := os.Environ()
-		env := make(map[string]string, len(environ)+len(meta.authEnv)+1)
+		env := make(map[string]string, len(environ)+len(authEnv)+1)
 		for _, kv := range environ {
 			if k, v, ok := strings.Cut(kv, "="); ok {
 				env[k] = v
@@ -836,7 +836,7 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 		// AzureRM provider will honor env.var "AZURE_HTTP_USER_AGENT" when constructing for HTTP "User-Agent" header.
 		// The setting for notf version is done during the tfclient initialization in main function.
 		env["AZURE_HTTP_USER_AGENT"] = meta.azureSDKClientOpt.Telemetry.ApplicationID
-		for k, v := range meta.authEnv {
+		for k, v := range authEnv {
 			env[k] = v
 		}
 		if err := tf.SetEnv(env); err != nil {
@@ -853,14 +853,17 @@ func (meta *baseMeta) initTF(ctx context.Context) error {
 		return tf, nil
 	}
 
-	tf, err := newTF(meta.outdir)
+	// The authEnv is meant for resource operations, which is not used for the output directory, which only includes state operation.
+	// This special handling is mainly to preserve the ambient backend credentials, though as for now (12/21/2026) azurerm/azapi and terraform
+	// core azure backend shares the same env vars for authentication.
+	tf, err := newTF(meta.outdir, nil)
 	if err != nil {
 		return fmt.Errorf("failed to init terraform: %w", err)
 	}
 	meta.tf = tf
 
 	for _, importDir := range meta.importBaseDirs {
-		tf, err := newTF(importDir)
+		tf, err := newTF(importDir, meta.authEnv)
 		if err != nil {
 			return fmt.Errorf("failed to init terraform: %w", err)
 		}
