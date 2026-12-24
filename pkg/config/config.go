@@ -1,7 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/Azure/aztfexport/internal/tfaddr"
@@ -189,6 +192,96 @@ type Config struct {
 
 	// ARGTable specifies the ARG table name, which defaults to the "Resources" table
 	ARGTable string
-	//  ARGAuthorizationScopeFilter specifies the AuthorizationScopeFilter parameter. Possible values are: "AtScopeAndBelow", "AtScopeAndAbove", "AtScopeAboveAndBelow" and "AtScopeExact"
+	// ARGAuthorizationScopeFilter specifies the AuthorizationScopeFilter parameter. Possible values are: "AtScopeAndBelow", "AtScopeAndAbove", "AtScopeAboveAndBelow" and "AtScopeExact"
 	ARGAuthorizationScopeFilter string
+}
+
+var sensitiveProviderConfigKeys = map[string]struct{}{
+	"client_secret":               {},
+	"client_certificate":          {},
+	"client_certificate_password": {},
+	"oidc_request_token":          {},
+	"oidc_request_url":            {},
+	"oidc_token":                  {},
+}
+
+func (c CommonConfig) redacted() CommonConfig {
+	r := c
+	r.AuthConfig = c.AuthConfig.redacted()
+	if len(c.BackendConfig) > 0 {
+		redacted := make([]string, len(c.BackendConfig))
+		for i := range c.BackendConfig {
+			redacted[i] = redactedPlaceholder
+		}
+		r.BackendConfig = redacted
+	}
+	if len(c.ProviderConfig) > 0 {
+		redacted := make(map[string]cty.Value, len(c.ProviderConfig))
+		for k, v := range c.ProviderConfig {
+			if _, sensitive := sensitiveProviderConfigKeys[k]; sensitive {
+				redacted[k] = cty.StringVal(redactedPlaceholder)
+				continue
+			}
+			redacted[k] = v
+		}
+		r.ProviderConfig = redacted
+	}
+	return r
+}
+
+// GoString implements fmt.GoStringer to redact sensitive backend, provider, and auth fields in %#v output.
+func (c CommonConfig) GoString() string {
+	type commonConfigAlias CommonConfig
+	s := fmt.Sprintf("%#v", commonConfigAlias(c.redacted()))
+	return "config.CommonConfig" + strings.TrimPrefix(s, "config.commonConfigAlias")
+}
+
+// String implements fmt.Stringer to redact sensitive backend, provider, and auth fields in %v/%s output.
+func (c CommonConfig) String() string {
+	type commonConfigAlias CommonConfig
+	return fmt.Sprintf("%+v", commonConfigAlias(c.redacted()))
+}
+
+func (c Config) format(goSyntax bool) string {
+	v := reflect.ValueOf(c)
+	t := v.Type()
+	var b strings.Builder
+	if goSyntax {
+		b.WriteString("config.Config{")
+	} else {
+		b.WriteByte('{')
+	}
+	written := 0
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		if written > 0 {
+			if goSyntax {
+				b.WriteString(", ")
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		fval := v.Field(i).Interface()
+		if goSyntax {
+			fmt.Fprintf(&b, "%s:%#v", field.Name, fval)
+		} else {
+			fmt.Fprintf(&b, "%s:%+v", field.Name, fval)
+		}
+		written++
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// GoString implements fmt.GoStringer to redact embedded CommonConfig secrets while preserving Config fields in %#v output.
+func (c Config) GoString() string {
+	return c.format(true)
+}
+
+// String implements fmt.Stringer to redact embedded CommonConfig secrets while preserving Config fields in %v/%s output.
+func (c Config) String() string {
+	return c.format(false)
 }

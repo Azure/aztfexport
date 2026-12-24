@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -28,9 +29,6 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/hashicorp/terraform-config-inspect/tfconfig"
 	"github.com/hashicorp/terraform-exec/tfexec"
-	"github.com/hexops/gotextdiff"
-	"github.com/hexops/gotextdiff/myers"
-	"github.com/hexops/gotextdiff/span"
 	tfclient "github.com/magodo/terraform-client-go/tfclient"
 	"github.com/magodo/terraform-client-go/tfclient/configschema"
 	"github.com/magodo/terraform-client-go/tfclient/typ"
@@ -495,9 +493,12 @@ func (meta baseMeta) PushState(ctx context.Context) error {
 		return fmt.Errorf("failed to pull state: %v", err)
 	}
 	if baseState != string(meta.originBaseState) {
-		edits := myers.ComputeEdits(span.URIFromPath("origin.tfstate"), string(meta.originBaseState), baseState)
-		changes := fmt.Sprint(gotextdiff.ToUnified("origin.tfstate", "current.tfstate", string(meta.originBaseState), edits))
-		return fmt.Errorf("there is out-of-band changes on the state file:\n%s", changes)
+		originSum := sha256.Sum256(meta.originBaseState)
+		currentSum := sha256.Sum256([]byte(baseState))
+		return fmt.Errorf(
+			"there are out-of-band changes on the state file (origin: %d bytes sha256=%x, current: %d bytes sha256=%x); raw state diff omitted to prevent sensitive data disclosure",
+			len(meta.originBaseState), originSum[:8], len(baseState), currentSum[:8],
+		)
 	}
 
 	// Create a temporary state file to hold the merged states, then push the state to the output directory.
@@ -1012,7 +1013,6 @@ func (meta *baseMeta) importItem_tf(ctx context.Context, item *ImportItem, impor
 	if err != nil {
 		meta.Logger().Error("Terraform import failed", "tf_addr", item.TFAddr, "error", err)
 		meta.tc.Trace(telemetry.Error, fmt.Sprintf("Importing %s failed", item.AzureResourceID.TypeString()))
-		meta.tc.Trace(telemetry.Error, fmt.Sprintf("Error detail: %v", err))
 	} else {
 		meta.tc.Trace(telemetry.Info, fmt.Sprintf("Importing %s as %s successfully", item.AzureResourceID.TypeString(), addr))
 	}
@@ -1034,7 +1034,6 @@ func (meta *baseMeta) importItem_notf(ctx context.Context, item *ImportItem, imp
 	if diags.HasErrors() {
 		meta.Logger().Error("Terraform import failed", "tf_addr", item.TFAddr, "error", diags.Err())
 		meta.tc.Trace(telemetry.Error, fmt.Sprintf("Importing %s failed", item.AzureResourceID.TypeString()))
-		meta.tc.Trace(telemetry.Error, fmt.Sprintf("Error detail: %v", diags.Err()))
 		item.ImportError = diags.Err()
 		item.Imported = false
 		return
@@ -1056,7 +1055,6 @@ func (meta *baseMeta) importItem_notf(ctx context.Context, item *ImportItem, imp
 	if diags.HasErrors() {
 		meta.Logger().Error("Terraform read a resource failed", "tf_addr", item.TFAddr, "error", diags.Err())
 		meta.tc.Trace(telemetry.Error, fmt.Sprintf("Reading %s failed", item.AzureResourceID.TypeString()))
-		meta.tc.Trace(telemetry.Error, fmt.Sprintf("Error detail: %v", diags.Err()))
 		item.ImportError = diags.Err()
 		item.Imported = false
 		return
