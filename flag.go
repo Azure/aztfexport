@@ -209,7 +209,7 @@ func (flag FlagSet) DescribeCLI(mode Mode) string {
 		args = append(args, "--oidc-request-token=*")
 	}
 	if flag.flagOIDCRequestURL != "" {
-		args = append(args, "--oidc-request-url="+flag.flagOIDCRequestURL)
+		args = append(args, "--oidc-request-url=*")
 	}
 	if flag.flagOIDCTokenFilePath != "" {
 		args = append(args, "--oidc-token-file-path="+flag.flagOIDCTokenFilePath)

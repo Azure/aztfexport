@@ -40,6 +40,9 @@ func (c AuthConfig) redacted() AuthConfig {
 	if r.OIDCTokenRequestToken != "" {
 		r.OIDCTokenRequestToken = redactedPlaceholder
 	}
+	if r.OIDCTokenRequestURL != "" {
+		r.OIDCTokenRequestURL = redactedPlaceholder
+	}
 	if r.OIDCAssertionToken != "" {
 		r.OIDCAssertionToken = redactedPlaceholder
 	}

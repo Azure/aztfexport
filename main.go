@@ -791,8 +791,7 @@ func realMain(ctx context.Context, cfg config.Config, batch, mockMeta, plainUI, 
 			tc.Trace(telemetry.Info, "aztfexport ends")
 		} else {
 			cfg.Logger.Error("aztfexport ends with error", "error", result)
-			tc.Trace(telemetry.Error, fmt.Sprintf("aztfexport ends with error"))
-			tc.Trace(telemetry.Error, fmt.Sprintf("Error detail: %v", result))
+			tc.Trace(telemetry.Error, "aztfexport ends with error")
 		}
 		tc.Close()
 	}()
