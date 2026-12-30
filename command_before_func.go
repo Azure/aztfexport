@@ -231,7 +231,7 @@ The output directory is not empty. Please choose one of actions below:
 				return fmt.Errorf("loading terraform config: %v", err)
 			}
 			if azurecfg, ok := module.RequiredProviders[fset.flagProviderName]; ok {
-				fset.flagProviderVersion = strings.Join(azurecfg.VersionConstraints, " ")
+				fset.flagProviderVersion = strings.Join(azurecfg.VersionConstraints, ", ")
 			}
 		}
 
