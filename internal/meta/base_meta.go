@@ -20,11 +20,13 @@ import (
 
 	"github.com/Azure/aztfexport/internal/client"
 	"github.com/Azure/aztfexport/internal/resmap"
+	"github.com/Azure/aztfexport/internal/tfaddr"
 	"github.com/Azure/aztfexport/internal/utils"
 	"github.com/Azure/aztfexport/pkg/telemetry"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
+	"github.com/hashicorp/go-version"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/hashicorp/terraform-config-inspect/tfconfig"
@@ -162,6 +164,17 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 	if cfg.TFClient != nil && !cfg.HCLOnly {
 		return nil, fmt.Errorf("TFClient must be used together with HCLOnly")
 	}
+	if cfg.ProviderName != "azurerm" && cfg.ProviderName != "azapi" {
+		return nil, fmt.Errorf("invalid ProviderName %q: must be \"azurerm\" or \"azapi\"", cfg.ProviderName)
+	}
+	if cfg.BackendType != "" && !tfaddr.ValidIdentifier(cfg.BackendType) {
+		return nil, fmt.Errorf("invalid BackendType %q: must be a valid HCL identifier", cfg.BackendType)
+	}
+	if cfg.ProviderVersion != "" {
+		if _, err := version.NewConstraint(cfg.ProviderVersion); err != nil {
+			return nil, fmt.Errorf("invalid ProviderVersion %q: %w", cfg.ProviderVersion, err)
+		}
+	}
 
 	// Determine the module directory and module address
 	var (
@@ -174,6 +187,9 @@ func NewBaseMeta(cfg config.CommonConfig) (*baseMeta, error) {
 		// Resolve the Terraform module address
 		var segs []string
 		for _, moduleName := range modulePaths {
+			if !tfaddr.ValidIdentifier(moduleName) {
+				return nil, fmt.Errorf("invalid module name %q in module path: must be a valid HCL identifier", moduleName)
+			}
 			segs = append(segs, "module."+moduleName)
 		}
 		moduleAddr = strings.Join(segs, ".")
@@ -661,31 +677,26 @@ func (meta *baseMeta) useAzAPI() bool {
 }
 
 func (meta *baseMeta) buildTerraformConfig(backendType string) string {
-	backendLine := ""
-	if backendType != "" {
-		backendLine = "\n  backend \"" + backendType + "\" {}\n"
-	}
-
-	providerName := meta.providerName
-
 	providerSource := "hashicorp/azurerm"
 	if meta.useAzAPI() {
 		providerSource = "azure/azapi"
 	}
 
-	providerVersionLine := ""
-	if meta.providerVersion != "" {
-		providerVersionLine = "\n      version = \"" + meta.providerVersion + "\"\n"
+	f := hclwrite.NewEmptyFile()
+	tfBody := f.Body().AppendNewBlock("terraform", nil).Body()
+	if backendType != "" {
+		tfBody.AppendNewBlock("backend", []string{backendType})
 	}
+	rpBody := tfBody.AppendNewBlock("required_providers", nil).Body()
+	providerObj := map[string]cty.Value{
+		"source": cty.StringVal(providerSource),
+	}
+	if meta.providerVersion != "" {
+		providerObj["version"] = cty.StringVal(meta.providerVersion)
+	}
+	rpBody.SetAttributeValue(meta.providerName, cty.ObjectVal(providerObj))
 
-	return fmt.Sprintf(`terraform {%s
-  required_providers {
-    %s = {
-      source = %q%s
-    }
-  }
-}
-`, backendLine, providerName, providerSource, providerVersionLine)
+	return string(f.Bytes())
 }
 
 func (meta *baseMeta) buildProviderConfig() string {
@@ -784,11 +795,11 @@ func (meta *baseMeta) initImportDirs() error {
 		// The hierarchy used here is not necessarily to be the same as is defined. What we need to guarantee here is the module address in TF is as specified.
 		mdir := dir
 		for _, moduleName := range modulePaths {
+			mf := hclwrite.NewEmptyFile()
+			mblk := mf.Body().AppendNewBlock("module", []string{moduleName})
+			mblk.Body().SetAttributeValue("source", cty.StringVal("./"+moduleName))
 			fpath := filepath.Join(mdir, "main.tf")
-			if err := os.WriteFile(fpath, []byte(fmt.Sprintf(`module "%s" {
-  source = "./%s"
-}
-`, moduleName, moduleName)), 0600); err != nil {
+			if err := os.WriteFile(fpath, mf.Bytes(), 0600); err != nil {
 				return fmt.Errorf("creating %s: %v", fpath, err)
 			}
 
